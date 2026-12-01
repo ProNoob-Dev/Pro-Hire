@@ -2,7 +2,7 @@ name: Sync fork with upstream
 
 on:
   schedule:
-    - cron: '30 0 * * *' # 06:00 IST every day
+    - cron: '*/30 * * * *' # every 30 minutes — syncs soon after any upstream commit
   workflow_dispatch:
 
 jobs:
