@@ -2,7 +2,7 @@ name: Sync fork with upstream
 
 on:
   schedule:
-    - cron: '*/30 * * * *' # every 30 minutes — syncs soon after any upstream commit (schedule re-registered 2 Dec)
+    - cron: '15,45 * * * *' # every 30 minutes at :15 and :45 — changed 2 Dec to force GitHub to re-register the schedule
   workflow_dispatch:
 
 jobs:
