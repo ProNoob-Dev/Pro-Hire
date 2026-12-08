@@ -54,6 +54,7 @@ func run() int {
 		Bucket:    cfg.S3Bucket,
 		AccessKey: cfg.S3AccessKey,
 		SecretKey: cfg.S3SecretKey,
+		Region:    cfg.S3Region,
 	})
 	if err != nil {
 		log.Printf("blobstore: %v", err)
@@ -61,7 +62,8 @@ func run() int {
 	}
 
 	queries := db.New(pool)
-	cvStore := cv.NewStore(cv.NewQueriesRepository(queries))
+	// The pool serializes one user's base-CV seeding: this worker's Tailor races the API's.
+	cvStore := cv.NewStore(cv.NewQueriesRepositoryWithLocks(queries, pool))
 	resumeStore := resume.New(blobStore, resume.NewQueriesRepository(queries))
 	screeningAnswersSvc := screeninganswers.New(screeninganswers.NewQueriesRepository(queries, pool))
 	// The candidate's bank of screening-question answers, the same store internal/api/handler
