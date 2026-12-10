@@ -1272,6 +1272,8 @@ type Job struct {
 	LivenessStrikes           int32              `json:"liveness_strikes"`
 	Team                      string             `json:"team"`
 	ApplicationUrl            string             `json:"application_url"`
+	HoursPerWeekMin           pgtype.Int4        `json:"hours_per_week_min"`
+	HoursPerWeekMax           pgtype.Int4        `json:"hours_per_week_max"`
 }
 
 type JobActivity struct {
@@ -1358,6 +1360,8 @@ type JobAll struct {
 	LivenessStrikes           int32              `json:"liveness_strikes"`
 	Team                      string             `json:"team"`
 	ApplicationUrl            string             `json:"application_url"`
+	HoursPerWeekMin           pgtype.Int4        `json:"hours_per_week_min"`
+	HoursPerWeekMax           pgtype.Int4        `json:"hours_per_week_max"`
 }
 
 type JobChange struct {
@@ -1509,7 +1513,9 @@ type JobRow struct {
 	// Department or team the source ATS files the posting under, verbatim and trimmed; empty when unstated.
 	Team string `json:"team"`
 	// Verified application destination; empty falls back to the source posting URL. Independent of ingest and liveness.
-	ApplicationUrl string `json:"application_url"`
+	ApplicationUrl  string      `json:"application_url"`
+	HoursPerWeekMin pgtype.Int4 `json:"hours_per_week_min"`
+	HoursPerWeekMax pgtype.Int4 `json:"hours_per_week_max"`
 }
 
 type JobSearchPing struct {
@@ -2271,6 +2277,17 @@ type User struct {
 	AutoApplyConfirmEach            bool               `json:"auto_apply_confirm_each"`
 	InterviewCalendarInvitesEnabled bool               `json:"interview_calendar_invites_enabled"`
 	InterviewSchedulingEnabledAt    pgtype.Timestamptz `json:"interview_scheduling_enabled_at"`
+}
+
+// Accounts active per UTC day, written on the first authenticated request of the day. Sign-up days are in users.created_at; query user_activity_days.
+type UserActiveDay struct {
+	UserID int64       `json:"user_id"`
+	Day    pgtype.Date `json:"day"`
+}
+
+type UserActivityDay struct {
+	UserID int64       `json:"user_id"`
+	Day    pgtype.Date `json:"day"`
 }
 
 type UserAvailability struct {
