@@ -10814,7 +10814,7 @@ func (s *Server) handleExcludeCompanyRequest(args [0]string, argsEscaped bool, w
 // sections:
 //
 //   - `profile`: the job-search preferences (specializations, skills, seniorities, excluded skills,
-//     sources and companies, job languages, location preferences).
+//     sources and companies, job languages, followed titles, location preferences).
 //   - `about`: the profile text: headline, summary, total years, languages, certifications, education.
 //   - `experience`: the experience bank: `employments` (each with its `achievements`) and `unplaced`
 //     achievements. Every achievement carries its `provenance`.
@@ -29629,6 +29629,110 @@ func (s *Server) handlePutProfileRequest(args [0]string, argsEscaped bool, w htt
 	}
 }
 
+// handlePutProfileTitlesRequest handles putProfileTitles operation.
+//
+// Replaces `titles`, creating a minimal profile when there is none. Saved titles narrow the match feed
+// and the profile alert to postings with one of these titles, whatever their specialization. Each
+// title has its double quotes dropped and its spaces folded, and a title repeating another in any
+// letter case is dropped. `400` for more than 5 titles, one over 100 characters, or titles too long
+// together for the profile alert's query, where a non-Latin character counts six to nine times.
+// Cookie-only.
+//
+// PUT /me/profile/titles
+func (s *Server) handlePutProfileTitlesRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	// Set the matched route, so that instrumentation like otelhttp can use it
+	// as http.route.
+	r.Pattern = "/me/profile/titles"
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	ctx := r.Context()
+
+	var (
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: PutProfileTitlesOperation,
+			ID:   "putProfileTitles",
+		}
+	)
+
+	var rawBody []byte
+	request, rawBody, close, err := s.decodePutProfileTitlesRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
+
+	var response *PutProfileTitlesOK
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    PutProfileTitlesOperation,
+			OperationSummary: "Set the job titles you follow.",
+			OperationID:      "putProfileTitles",
+			Body:             request,
+			RawBody:          rawBody,
+			Params:           middleware.Parameters{},
+			ParamsStruct:     nil,
+			Raw:              r,
+		}
+
+		type (
+			Request  = *ProfileTitlesUpdate
+			Params   = struct{}
+			Response = *PutProfileTitlesOK
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			nil,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.PutProfileTitles(ctx, request)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.PutProfileTitles(ctx, request)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ProblemStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodePutProfileTitlesResponse(response, w); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
 // handlePutResumeContactsRequest handles putResumeContacts operation.
 //
 // Each body field is owned per field: a value you set here takes over that field from whatever the
@@ -29914,6 +30018,108 @@ func (s *Server) handleReactivateMentorProfileRequest(args [0]string, argsEscape
 	}
 
 	if err := encodeReactivateMentorProfileResponse(response, w); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
+// handleReadTitleRequest handles readTitle operation.
+//
+// Reads a job title with the dictionary that files postings: `Senior Product Manager` is the `product`
+// specialization at the `senior` level. Either field is absent when the title does not name it; the
+// dictionary never guesses. Runs no search and no model, so it answers per keystroke. A blank `q`
+// answers with neither field; a `q` over 200 characters is a 400.
+//
+// GET /dictionary/title
+func (s *Server) handleReadTitleRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	// Set the matched route, so that instrumentation like otelhttp can use it
+	// as http.route.
+	r.Pattern = "/dictionary/title"
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	ctx := r.Context()
+
+	var (
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: ReadTitleOperation,
+			ID:   "readTitle",
+		}
+	)
+	params, err := decodeReadTitleParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+
+	var response *ReadTitleOK
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    ReadTitleOperation,
+			OperationSummary: "Read the specialization and level a job title names.",
+			OperationID:      "readTitle",
+			Body:             nil,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "q",
+					In:   "query",
+				}: params.Q,
+			},
+			ParamsStruct: params,
+			Raw:          r,
+		}
+
+		type (
+			Request  = struct{}
+			Params   = ReadTitleParams
+			Response = *ReadTitleOK
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackReadTitleParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.ReadTitle(ctx, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.ReadTitle(ctx, params)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ProblemStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodeReadTitleResponse(response, w); err != nil {
 		defer recordError("EncodeResponse", err)
 		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
 			s.cfg.ErrorHandler(ctx, w, r, err)

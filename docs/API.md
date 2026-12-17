@@ -1780,6 +1780,37 @@ curl "https://freehire.me/api/v1/agent/jobs/search"
 }
 ```
 
+### `GET /dictionary/title`
+
+**Auth:** Public
+
+Read the specialization and level a job title names.
+
+Reads a job title with the dictionary that files postings: `Senior Product Manager` is
+the `product` specialization at the `senior` level. Either field is absent when the
+title does not name it; the dictionary never guesses. Runs no search and no model, so it
+answers per keystroke. A blank `q` answers with neither field; a `q` over 200 characters
+is a 400.
+
+**Query parameters**
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `q` | string | no | The job title as typed. (e.g. `Senior Product Manager`) |
+
+```bash
+curl "https://freehire.me/api/v1/dictionary/title"
+```
+
+```json
+{
+  "data": {
+    "category": "product",
+    "seniority": "senior"
+  }
+}
+```
+
 ### `GET /geo/cities`
 
 **Auth:** Public
@@ -3946,6 +3977,7 @@ curl "https://freehire.me/api/v1/me/profile" -H "Authorization: Bearer $FREEHIRE
     "excluded_sources": [],
     "job_languages": [],
     "excluded_companies": [],
+    "titles": [],
     "location_preferences": {
       "work_modes": [
         "remote"
@@ -3977,7 +4009,7 @@ or to load back with `POST /me/profile/import`. Save the value of `data` as the 
 document. Three sections:
 
 - `profile`: the job-search preferences (specializations, skills, seniorities, excluded
-skills, sources and companies, job languages, location preferences).
+skills, sources and companies, job languages, followed titles, location preferences).
 - `about`: the profile text: headline, summary, total years, languages, certifications,
 education.
 - `experience`: the experience bank: `employments` (each with its `achievements`) and
@@ -4019,6 +4051,7 @@ curl "https://freehire.me/api/v1/me/profile/export" -H "Authorization: Bearer $F
       "excluded_skills": [],
       "excluded_sources": [],
       "excluded_companies": [],
+      "titles": [],
       "job_languages": [
         "en"
       ],

@@ -665,7 +665,7 @@ type Handler interface {
 	// sections:
 	//
 	//  - `profile`: the job-search preferences (specializations, skills, seniorities, excluded skills,
-	//    sources and companies, job languages, location preferences).
+	//    sources and companies, job languages, followed titles, location preferences).
 	//  - `about`: the profile text: headline, summary, total years, languages, certifications, education.
 	//  - `experience`: the experience bank: `employments` (each with its `achievements`) and `unplaced`
 	//    achievements. Every achievement carries its `provenance`.
@@ -2064,6 +2064,17 @@ type Handler interface {
 	//
 	// PUT /me/profile
 	PutProfile(ctx context.Context, req *ProfileUpdate) (*PutProfileOK, error)
+	// PutProfileTitles implements putProfileTitles operation.
+	//
+	// Replaces `titles`, creating a minimal profile when there is none. Saved titles narrow the match feed
+	// and the profile alert to postings with one of these titles, whatever their specialization. Each
+	// title has its double quotes dropped and its spaces folded, and a title repeating another in any
+	// letter case is dropped. `400` for more than 5 titles, one over 100 characters, or titles too long
+	// together for the profile alert's query, where a non-Latin character counts six to nine times.
+	// Cookie-only.
+	//
+	// PUT /me/profile/titles
+	PutProfileTitles(ctx context.Context, req *ProfileTitlesUpdate) (*PutProfileTitlesOK, error)
 	// PutResumeContacts implements putResumeContacts operation.
 	//
 	// Each body field is owned per field: a value you set here takes over that field from whatever the
@@ -2082,6 +2093,15 @@ type Handler interface {
 	//
 	// POST /me/mentorship/profile/reactivate
 	ReactivateMentorProfile(ctx context.Context) (*ReactivateMentorProfileOK, error)
+	// ReadTitle implements readTitle operation.
+	//
+	// Reads a job title with the dictionary that files postings: `Senior Product Manager` is the `product`
+	// specialization at the `senior` level. Either field is absent when the title does not name it; the
+	// dictionary never guesses. Runs no search and no model, so it answers per keystroke. A blank `q`
+	// answers with neither field; a `q` over 200 characters is a 400.
+	//
+	// GET /dictionary/title
+	ReadTitle(ctx context.Context, params ReadTitleParams) (*ReadTitleOK, error)
 	// RecallApplicationMail implements recallApplicationMail operation.
 	//
 	// For an application whose mail arrived before you connected an inbox, or that a sync missed. Runs an

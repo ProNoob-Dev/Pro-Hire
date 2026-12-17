@@ -25342,6 +25342,10 @@ type Profile struct {
 	ExcludedSources   []string `json:"excluded_sources"`
 	JobLanguages      []string `json:"job_languages"`
 	ExcludedCompanies []string `json:"excluded_companies"`
+	// Exact job titles the caller follows (max 5). When set they narrow the match feed and the profile
+	// alert to postings with one of these titles, whatever their specialization. Written only by
+	// `PUT /me/profile/titles`.
+	Titles []string `json:"titles"`
 	// What the caller asserted, shaped like LocationPreferences, sent exactly as stored; null when they
 	// set none.
 	LocationPreferences jx.Raw `json:"location_preferences"`
@@ -25387,6 +25391,11 @@ func (s *Profile) GetJobLanguages() []string {
 // GetExcludedCompanies returns the value of ExcludedCompanies.
 func (s *Profile) GetExcludedCompanies() []string {
 	return s.ExcludedCompanies
+}
+
+// GetTitles returns the value of Titles.
+func (s *Profile) GetTitles() []string {
+	return s.Titles
 }
 
 // GetLocationPreferences returns the value of LocationPreferences.
@@ -25449,6 +25458,11 @@ func (s *Profile) SetExcludedCompanies(val []string) {
 	s.ExcludedCompanies = val
 }
 
+// SetTitles sets the value of Titles.
+func (s *Profile) SetTitles(val []string) {
+	s.Titles = val
+}
+
 // SetLocationPreferences sets the value of LocationPreferences.
 func (s *Profile) SetLocationPreferences(val jx.Raw) {
 	s.LocationPreferences = val
@@ -25472,6 +25486,23 @@ func (s *Profile) SetCreatedAt(val NilDateTime) {
 // SetUpdatedAt sets the value of UpdatedAt.
 func (s *Profile) SetUpdatedAt(val NilDateTime) {
 	s.UpdatedAt = val
+}
+
+// The exact job titles to follow.
+// Ref: #/components/schemas/ProfileTitlesUpdate
+type ProfileTitlesUpdate struct {
+	// Up to 5 job titles as postings name them; `[]` clears them. (e.g. `["Product Owner"]`).
+	Titles []string `json:"titles"`
+}
+
+// GetTitles returns the value of Titles.
+func (s *ProfileTitlesUpdate) GetTitles() []string {
+	return s.Titles
+}
+
+// SetTitles sets the value of Titles.
+func (s *ProfileTitlesUpdate) SetTitles(val []string) {
+	s.Titles = val
 }
 
 // The profile as saved.
@@ -25973,6 +26004,21 @@ func (s *PutProfileOK) SetMeta(val OptIgnoredFieldsMeta) {
 }
 
 // A single item: `{"data": ...}`.
+type PutProfileTitlesOK struct {
+	Data Profile `json:"data"`
+}
+
+// GetData returns the value of Data.
+func (s *PutProfileTitlesOK) GetData() Profile {
+	return s.Data
+}
+
+// SetData sets the value of Data.
+func (s *PutProfileTitlesOK) SetData(val Profile) {
+	s.Data = val
+}
+
+// A single item: `{"data": ...}`.
 type PutResumeContactsOK struct {
 	Data jx.Raw `json:"data"`
 }
@@ -26002,6 +26048,21 @@ func (s *ReactivateMentorProfileOK) GetData() MentorshipOwnMentor {
 
 // SetData sets the value of Data.
 func (s *ReactivateMentorProfileOK) SetData(val MentorshipOwnMentor) {
+	s.Data = val
+}
+
+// A single item: `{"data": ...}`.
+type ReadTitleOK struct {
+	Data TitleReading `json:"data"`
+}
+
+// GetData returns the value of Data.
+func (s *ReadTitleOK) GetData() TitleReading {
+	return s.Data
+}
+
+// SetData sets the value of Data.
+func (s *ReadTitleOK) SetData(val TitleReading) {
 	s.Data = val
 }
 
@@ -33389,6 +33450,35 @@ func (s *TimelineMeta) SetTo(val time.Time) {
 // SetCount sets the value of Count.
 func (s *TimelineMeta) SetCount(val int64) {
 	s.Count = val
+}
+
+// How the title dictionary reads a job title: the values postings with that title are filed under.
+// Ref: #/components/schemas/TitleReading
+type TitleReading struct {
+	// The specialization, as a `category` filter value. Absent when the title names none.
+	Category OptString `json:"category"`
+	// The level the title states, as a `seniority` filter value. Absent when it states none.
+	Seniority OptString `json:"seniority"`
+}
+
+// GetCategory returns the value of Category.
+func (s *TitleReading) GetCategory() OptString {
+	return s.Category
+}
+
+// GetSeniority returns the value of Seniority.
+func (s *TitleReading) GetSeniority() OptString {
+	return s.Seniority
+}
+
+// SetCategory sets the value of Category.
+func (s *TitleReading) SetCategory(val OptString) {
+	s.Category = val
+}
+
+// SetSeniority sets the value of Seniority.
+func (s *TitleReading) SetSeniority(val OptString) {
+	s.Seniority = val
 }
 
 // Ref: #/components/schemas/ToolJob
