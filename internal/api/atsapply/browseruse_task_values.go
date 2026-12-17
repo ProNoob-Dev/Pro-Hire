@@ -8,12 +8,18 @@ import (
 	"unicode"
 
 	"github.com/strelov1/freehire/internal/dict/location"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 // taskValue is the value buildTask hands the agent for one resolved field, after the format
 // fixes for answers a real form refused on format alone: a phone the page marked invalid for
 // want of a country code, a salary figure a number input rejected for carrying its currency,
-// a multi-city profile string no location autocomplete offers.
+// a multi-city profile string no location autocomplete offers, a profile link a URL input
+// refused for want of its scheme.
+//
+// A Manatal salary is the exception that adds rather than strips: its figure goes with the
+// currency and pay period the stated value already names, for the selects beside it
+// (salary_units.go).
 //
 // It changes a value's FORMAT only, never what it says. The country a phone prefix comes from
 // is the profile's own stated location, and from nowhere else: a location naming no known
@@ -24,12 +30,71 @@ func taskValue(f MergedField, resolved ResolvedField, answers map[string]string)
 	switch {
 	case isPhoneField(f):
 		return normalizePhoneE164(resolved.Value, answers["location"])
+	case applyform.ManatalSalaryFields[f.ID]:
+		return manatalSalaryTaskValue(resolved.Value)
 	case isNumberField(f):
 		return salaryTaskValue(resolved.Value)
 	case isLocationField(f):
 		return firstLocation(resolved.Value)
+	case isLinkField(f):
+		return absoluteURL(resolved.Value)
 	}
 	return resolved.Value
+}
+
+// linkFacts are the profile facts that are web addresses.
+var linkFacts = map[string]bool{"linkedin": true, "github": true, "portfolio": true}
+
+// isLinkField reports whether a field asks for one of the profile's links, by its id or its
+// label: the same two routes that answer it. A choice asks ABOUT a link ("Do you have a
+// portfolio?"), and its value is an option's, never an address.
+func isLinkField(f MergedField) bool {
+	if len(f.Options) > 0 {
+		return false
+	}
+	if linkFacts[answerKeyFor[f.ID]] {
+		return true
+	}
+	key, ok := matchLabelAnswerKey(f.Label)
+	return ok && linkFacts[key]
+}
+
+// absoluteURL gives a bare web address the scheme a URL input demands: "linkedin.com/in/ada"
+// becomes "https://linkedin.com/in/ada", the same page. Ashby's LinkedIn and GitHub inputs
+// refuse the bare form ("Please enter a URL."), and a third of its forms require one of the
+// two. Anything else is kept as typed: a value that has a scheme, carries a space, or whose
+// host is not a domain name ("ada", a handle). Making a link out of a handle would be a guess
+// at the address, not a format fix.
+func absoluteURL(value string) string {
+	v := strings.TrimSpace(value)
+	if v == "" || strings.Contains(v, "://") || strings.ContainsFunc(v, unicode.IsSpace) {
+		return value
+	}
+	host := v
+	if end := strings.IndexAny(v, "/?#"); end >= 0 {
+		host = v[:end]
+	}
+	if !isDomainName(host) {
+		return value
+	}
+	return "https://" + v
+}
+
+// isDomainName reports whether host is a dotted DNS name with an alphabetic top-level label:
+// "linkedin.com", "www.ada.dev". A host with a port or a user part ("ada@ada.dev") is not.
+func isDomainName(host string) bool {
+	labels := strings.Split(strings.ToLower(host), ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+			strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return false
+		}
+	}
+	tld := labels[len(labels)-1]
+	return len(tld) >= 2 && strings.Trim(tld, "abcdefghijklmnopqrstuvwxyz") == ""
 }
 
 // phoneFieldIDs are the control ids a phone is typed into; by id and not by label, since a
@@ -244,6 +309,17 @@ var knownCurrencies = map[string]bool{
 	"IDR": true, "PHP": true, "MYR": true, "RON": true, "BGN": true, "HRK": true,
 }
 
+// statedCurrencies returns every known currency code text names, once each, in order.
+func statedCurrencies(text string) []string {
+	var codes []string
+	for _, tok := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if code := strings.ToUpper(tok); knownCurrencies[code] && !slices.Contains(codes, code) {
+			codes = append(codes, code)
+		}
+	}
+	return codes
+}
+
 // salaryTaskValue is what a number input is handed: the bare figure, plus the currency the
 // candidate stated it in when there is one. A number input cannot carry a currency, so
 // dropping one silently would let "60000 USD" fill a field the form pays in GBP with no one
@@ -254,10 +330,8 @@ func salaryTaskValue(value string) string {
 	if figure == value {
 		return value
 	}
-	for _, tok := range strings.FieldsFunc(value, func(r rune) bool { return !unicode.IsLetter(r) }) {
-		if code := strings.ToUpper(tok); knownCurrencies[code] {
-			return fmt.Sprintf("%s — the candidate stated this figure in %s: if the form's field is in a different currency, park rather than convert", figure, code)
-		}
+	if codes := statedCurrencies(value); len(codes) > 0 {
+		return fmt.Sprintf("%s — the candidate stated this figure in %s: if the form's field is in a different currency, park rather than convert", figure, codes[0])
 	}
 	return figure
 }

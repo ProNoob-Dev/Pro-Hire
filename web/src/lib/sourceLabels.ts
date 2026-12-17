@@ -52,6 +52,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   crossover: 'Crossover',
   skipthedrive: 'SkipTheDrive',
   hubstafftalent: 'Hubstaff Talent',
+  braintrust: 'Braintrust',
   nofluffjobs: 'No Fluff Jobs',
   powertofly: 'PowerToFly',
   // Vendor brands, spelled the way the vendor spells them. Title-casing a slug yields
@@ -201,6 +202,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   kariyernet: 'Kariyer.net',
   karriereat: 'karriere.at',
   workforceaustralia: 'Workforce Australia',
+  jobsge: 'Jobs.ge',
   itjobs: 'ITJobs.pt',
   feinaactiva: 'Feina Activa',
   mojedelo: 'MojeDelo',
