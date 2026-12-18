@@ -325,7 +325,9 @@ func TestClientCreatePaymentCheckoutSession(t *testing.T) {
 	})
 
 	got, err := c.createPaymentCheckoutSession(context.Background(), paymentCheckout{
-		UserID: 7, CampaignID: 42, Cents: 2900, Customer: "cus_1",
+		Name: "Sponsored job budget", Cents: 2900,
+		Metadata:        map[string]string{"kind": "sponsored_topup", "campaign_id": "42", "user_id": "7"},
+		ClientReference: "7", Customer: "cus_1",
 		SuccessURL: "https://site/my/sponsored?topup=success", CancelURL: "https://site/my/sponsored?topup=cancel",
 	}, "key-1")
 	if err != nil || got != "https://checkout.example/pay" {
@@ -358,18 +360,20 @@ func TestClientCreatePaymentCheckoutSession(t *testing.T) {
 	}
 }
 
-func TestClientCreatePaymentCheckoutSessionWithoutCustomer(t *testing.T) {
+func TestClientCreatePaymentCheckoutSessionWithoutAccount(t *testing.T) {
 	var form url.Values
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		form = r.PostForm
 		_, _ = w.Write([]byte(`{"url":"https://checkout.example/pay"}`))
 	})
-	if _, err := c.createPaymentCheckoutSession(context.Background(), paymentCheckout{UserID: 7, CampaignID: 1, Cents: 3000}, "k"); err != nil {
+	if _, err := c.createPaymentCheckoutSession(context.Background(), paymentCheckout{Name: "x", Cents: 3000}, "k"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := form["customer"]; ok {
-		t.Error("an unknown customer must not be sent")
+	for _, k := range []string{"customer", "client_reference_id"} {
+		if _, ok := form[k]; ok {
+			t.Errorf("%s must not be sent when unknown", k)
+		}
 	}
 }
 
@@ -378,7 +382,8 @@ func TestClientReadsPaidCheckoutSession(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		method, path = r.Method, r.URL.Path
 		_, _ = w.Write([]byte(`{"id":"cs_1","mode":"payment","payment_status":"paid","currency":"usd","amount_total":2900,
-			"payment_intent":"pi_1","metadata":{"kind":"sponsored_topup","campaign_id":"42","user_id":"7"}}`))
+			"payment_intent":"pi_1","metadata":{"kind":"sponsored_topup","campaign_id":"42","user_id":"7"},
+			"customer_details":{"email":"payer@example.com"}}`))
 	})
 	s, err := c.checkoutSession(context.Background(), "cs_1")
 	if err != nil {
@@ -388,7 +393,7 @@ func TestClientReadsPaidCheckoutSession(t *testing.T) {
 		t.Errorf("%s %s", method, path)
 	}
 	if s.Mode != "payment" || s.PaymentStatus != "paid" || s.Currency != "usd" || s.AmountTotal != 2900 ||
-		s.PaymentIntent != "pi_1" || s.Metadata["campaign_id"] != "42" {
+		s.PaymentIntent != "pi_1" || s.Metadata["campaign_id"] != "42" || s.CustomerDetails.Email != "payer@example.com" {
 		t.Errorf("decoded %+v", s)
 	}
 }

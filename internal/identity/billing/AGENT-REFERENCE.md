@@ -226,7 +226,7 @@ A top-up is a checkout session with `metadata.kind=sponsored_topup`. The same in
 - **Record, answer 200, then apply; processed only after the credit.** The event is stamped
   processed only after the credit committed. A failed credit (or no crediter wired) leaves it
   unprocessed and `cmd/billing-sync` replays it; the stored payload is read back for that, since
-  the session id lives in it. A permanently invalid payment (`ErrTopupInvalid`) is stamped, not
+  the session id lives in it. A permanently invalid payment (`ErrPaymentInvalid`) is stamped, not
   retried forever. Other events of the same payment (payment_intent, charge) are stamped without
   a subscription sync, which would find no customer and mislabel them unattributable.
 - **Layering.** `engage/sponsored` imports billing, never the reverse: billing defines
@@ -237,6 +237,18 @@ A top-up is a checkout session with `metadata.kind=sponsored_topup`. The same in
   rejected or ended is recorded with `credited=false`, not added to the budget, and refunded.
 - Top-ups never touch `users` entitlement columns. The minimum amount is
   `SPONSORED_MIN_TOPUP_CENTS` (default 2900), enforced when the checkout is created.
+
+## Paid job removals (one-off payments)
+
+A removal is a checkout session with `metadata.kind=job_removal` and `metadata.job_id`, opened
+by the public `POST /api/v1/job-removals` (the /job-removal page) without an account, at a
+fixed $100 (`removalCents`, also stated on the page). It shares the top-up path in `payment.go`: the
+session is re-read, only a paid USD `mode=payment` session is applied, and the event is stamped
+only after the removal committed. `engage/jobremoval` applies it through the `JobRemover` seam:
+one statement records `job_removals` (UNIQUE `stripe_session_id`) and closes the job as
+`employer_deleted`, which `jobs_read` hides and the ingest write paths never reopen, then purges
+`/jobs/<slug>` from the Cloudflare cache by prefix (`CLOUDFLARE_ZONE_ID`,
+`CLOUDFLARE_PURGE_TOKEN`; without them the cached page expires within a day). No refund path.
 
 ## The provider contract, as read
 
