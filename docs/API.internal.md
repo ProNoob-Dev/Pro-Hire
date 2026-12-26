@@ -121,7 +121,7 @@ A posting is **open** until something closes it. A closed posting carries `close
 - An aggregator's copy of a posting whose employer's own board freehire already crawls closes in favour of that copy (`ats_covered`).
 - A post that only relays another site's vacancy (a Telegram post linking to an employer's ATS page) closes once the catalogue's own posting for that vacancy has been closed on evidence (`twin_closed`). This needs the link to name the posting's id on a platform freehire can read it from (Ashby, Lever, Greenhouse, SmartRecruiters, Teamtailor); when it does not, or the catalogue holds no such posting, the relay stays open until another closer (the age rule) reaches it.
 - A moderator (`moderated`), or the employer on a posting they published themselves (`employer_closed`).
-- The employer deleting a posting they published themselves (`employer_deleted`). Unlike every other closer this is final: the posting leaves every list and `GET /jobs/{slug}` answers 404. The row is kept for the applications that reference it.
+- A posting removed for good (`employer_deleted`): the employer deleted one they published themselves, someone paid for the removal, or a moderator found it is a scam. An open post that only relays such a posting closes for the same reason, under the rule that otherwise writes `twin_closed`. Unlike every other closer this is final: the posting leaves every list, `GET /jobs/{slug}` answers 404 and no crawl reopens it. One created by hand reopens if it is created again with the same `source` and URL, except after a paid removal. The row is kept for the applications that reference it.
 
 Postings closed before the reason was recorded carry an empty `closed_reason`. A closed posting can **reopen**: when its source lists it again, or a moderator reopens it, `closed_at` is cleared.
 
@@ -1275,7 +1275,7 @@ curl -X POST "https://freehire.me/api/v1/reports/<id>/dismiss" -b cookies.txt
 
 **Auth:** Moderator
 
-Resolve a report, optionally closing the job and telling the reporter.
+Resolve a report, optionally taking the job down and telling the reporter.
 
 Moderators only. The body is optional. 404 for an unknown id, 409 for one already decided.
 
@@ -1289,7 +1289,8 @@ Moderators only. The body is optional. 404 for an unknown id, 409 for one alread
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| `close_job` | boolean | no |  |
+| `close_job` | boolean | no | Close the job. Its page stays and links to the source, and a crawl that lists it again reopens it. |
+| `remove_job` | boolean | no | Remove a scam for good: no page, no link to the source, and no crawl brings it back. Wins over `close_job`. |
 | `note` | string | no |  |
 | `notify_reporter` | boolean | no |  |
 
@@ -1424,8 +1425,8 @@ curl "https://freehire.me/api/v1/me/profile/verdict" -b cookies.txt
 
 Your résumé status (enabled / present / uploaded_at).
 
-Always `200`: unconfigured storage or no résumé is a normal state. `structured` carries
-the read-only structured résumé, or null when none is current.
+Unconfigured storage or no résumé is a normal state, answered with `200`. `structured`
+carries the read-only structured résumé, or null when none is current.
 
 ```bash
 curl "https://freehire.me/api/v1/me/resume" -b cookies.txt
