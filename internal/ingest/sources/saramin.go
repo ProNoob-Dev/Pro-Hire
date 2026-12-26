@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"log"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/strelov1/freehire/internal/platform/regexp"
@@ -132,37 +130,13 @@ func (s saramin) FetchNew(ctx context.Context, _ CompanyEntry, seen func(externa
 	if err != nil {
 		return nil, err
 	}
-	var jobs []Job
-	var unseen []saraminCard
-	deferred := 0
-	for _, c := range cards {
-		if seen(c.id) {
-			jobs = append(jobs, Job{ExternalID: c.id, URL: fmt.Sprintf(saraminPostingURL, c.id), SeenRefresh: true})
-			continue
-		}
-		if len(unseen) >= s.maxNewPerRun {
-			deferred++
-			continue
-		}
-		unseen = append(unseen, c)
-	}
-	var answered atomic.Int64
-	read := fetchDetails(unseen, saraminDetailWorkers, func(c saraminCard) (Job, bool) {
-		job, ok, err := s.detail(ctx, c)
-		if err != nil {
-			log.Printf("saramin: posting %s failed; deferring: %v", c.id, err)
-			return unreadableDetail(c.id, fmt.Sprintf(saraminPostingURL, c.id), c.company), true
-		}
-		answered.Add(1)
-		return job, ok
-	})
-	if len(unseen) > 0 && answered.Load() == 0 {
-		return nil, fmt.Errorf("saramin: attempted to read %d new postings and none answered", len(unseen))
-	}
-	if deferred > 0 {
-		log.Printf("saramin: %d new postings past this run's bound of %d, deferred to later runs", deferred, s.maxNewPerRun)
-	}
-	return append(jobs, read...), nil
+	return hydrateNew(ctx, hydration{Provider: "saramin", Noun: "posting", Plural: "postings", Unit: "posting pages",
+		MaxNewPerRun: s.maxNewPerRun, Workers: saraminDetailWorkers, MarkUnreadable: true}, cards, seen, DetailGate{}, nil,
+		func(c saraminCard) Job {
+			return Job{ExternalID: c.id, URL: fmt.Sprintf(saraminPostingURL, c.id), Company: c.company}
+		},
+		func(c saraminCard) any { return c.id },
+		s.detail)
 }
 
 // list walks every category to its end and returns the distinct postings, newest id first. Any
@@ -443,7 +417,7 @@ func saraminEmploymentType(label string) string {
 var (
 	saraminYearsRe = regexp.MustCompile(`^경력\s*(\d+)\s*(?:년|~)`)
 	saraminAgoRe   = regexp.MustCompile(`(\d+)\s*(일|시간|분)\s*전`)
-	saraminDateRe  = regexp.MustCompile(`^~\s*(\d{1,2})\.(\d{1,2})`)
+	saraminDateRe  = regexp.MustCompile(`^~\s*(\d{1,2})\.(\d{1,2})\s*\((\S+)\)`)
 	saraminDayRe   = regexp.MustCompile(`^D-(\d+)$`)
 )
 
@@ -504,7 +478,13 @@ func saraminPostedAt(label string, now time.Time) *time.Time {
 	return &d
 }
 
-// saraminDeadline reads "~12.19(토)" (a month and day, the year implied) or "D-3". An open-ended
+// saraminWeekdays reads the weekday of a deadline label.
+var saraminWeekdays = map[string]time.Weekday{
+	"일": time.Sunday, "월": time.Monday, "화": time.Tuesday, "수": time.Wednesday,
+	"목": time.Thursday, "금": time.Friday, "토": time.Saturday,
+}
+
+// saraminDeadline reads "~12.19(토)" (a month, a day and its weekday) or "D-3". An open-ended
 // label ("상시채용", "채용시") carries no deadline.
 func saraminDeadline(label string, now time.Time) *time.Time {
 	today := now.In(saraminKST)
@@ -525,13 +505,16 @@ func saraminDeadline(label string, now time.Time) *time.Time {
 	}
 	mo, _ := strconv.Atoi(m[1])
 	d, _ := strconv.Atoi(m[2])
-	if mo < 1 || mo > 12 || d < 1 || d > 31 {
+	weekday, ok := saraminWeekdays[m[3]]
+	if !ok || mo < 1 || mo > 12 || d < 1 || d > 31 {
 		return nil
 	}
-	t := time.Date(today.Year(), time.Month(mo), d, 0, 0, 0, 0, time.UTC)
-	// A deadline is at most a few months out; one that reads as long past is next year's.
-	if t.Before(time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -90)) {
-		t = t.AddDate(1, 0, 0)
+	// The label omits the year. A date falls on a different weekday in each of these three, so
+	// the weekday names the one meant.
+	for _, year := range []int{today.Year(), today.Year() + 1, today.Year() - 1} {
+		if t := time.Date(year, time.Month(mo), d, 0, 0, 0, 0, time.UTC); t.Weekday() == weekday {
+			return &t
+		}
 	}
-	return &t
+	return nil
 }
