@@ -10,6 +10,7 @@ import (
 	"github.com/strelov1/freehire/internal/ingest/sources"
 	"github.com/strelov1/freehire/internal/job/jobview"
 	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 	"github.com/strelov1/freehire/internal/search/search"
 	"github.com/strelov1/freehire/internal/search/searchdrain"
 )
@@ -92,6 +93,16 @@ func submitJobs(ctx context.Context, client *search.Client, docs []search.JobDoc
 	}, nil
 }
 
+// readErr leaves a wave to its lease after a failed read of rows its documents need. A damaged row
+// keeps back only the jobs that need it.
+func readErr(what string, err error) error {
+	skip := searchdrain.ErrSkipWave
+	if pgerr.IsDataCorrupted(err) {
+		skip = searchdrain.ErrSplitWave
+	}
+	return fmt.Errorf("%w: %s for wave: %w", skip, what, err)
+}
+
 func hideErr(err error) error {
 	return fmt.Errorf("%w: hide withheld jobs: %w", searchdrain.ErrSkipWave, err)
 }
@@ -99,6 +110,24 @@ func hideErr(err error) error {
 // build returns the documents of the jobs search shows and the ids of those it withholds.
 func (b docBuilder) build(ctx context.Context, jobs []db.Job) ([]search.JobDocument, []int64, error) {
 	ix := b
+	// A job search withholds (no resolved category, no posting body, or a source that
+	// stopped showing it; search.Withheld) never enters the index; cmd/reindex's
+	// splitJobs applies the same predicate. IndexBatch hides one already indexed. It
+	// goes first, so that a damaged row its document would need cannot keep it shown.
+	now := time.Now()
+	var withheld []int64
+	shown := make([]db.Job, 0, len(jobs))
+	for _, job := range jobs {
+		if search.Withheld(job, now, unseenWindows) {
+			withheld = append(withheld, job.ID)
+		} else {
+			shown = append(shown, job)
+		}
+	}
+	if jobs = shown; len(jobs) == 0 {
+		return nil, withheld, nil
+	}
+
 	// Resolve role-cluster counts (and geography for clusters with more than one open row)
 	// in two queries scoped to the whole wave, not one round trip per job.
 	slugs := make([]string, 0, len(jobs))
@@ -151,8 +180,7 @@ func (b docBuilder) build(ctx context.Context, jobs []db.Job) ([]search.JobDocum
 			// OVERWRITES the widened values already indexed with the canon's own (see
 			// search.JobDocument.MergeClosureGeography). Skip the wave; the lease expires
 			// and a later run reads the geography again.
-			return nil, nil, fmt.Errorf("%w: duplicate-closure geography for wave: %v",
-				searchdrain.ErrSkipWave, err)
+			return nil, nil, readErr("duplicate-closure geography", err)
 		}
 		for _, r := range rows {
 			geo[r.OwnerID] = r
@@ -164,27 +192,18 @@ func (b docBuilder) build(ctx context.Context, jobs []db.Job) ([]search.JobDocum
 	// above, and the lease brings it back.
 	questions, err := applyform.QuestionCounts(ctx, ix.q, geoIDs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: apply-form question counts for wave: %v", searchdrain.ErrSkipWave, err)
+		return nil, nil, readErr("apply-form question counts", err)
 	}
 
 	// Which jobs a paid campaign serves right now. Same skip as above: a document built
 	// without it would drop a live ad until something queued the job again.
-	now := time.Now()
 	serving, err := search.ServingCampaigns(ctx, ix.q, geoIDs, now)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: sponsored campaigns for wave: %w", searchdrain.ErrSkipWave, err)
 	}
 
 	docs := make([]search.JobDocument, 0, len(jobs))
-	var withheld []int64
 	for _, job := range jobs {
-		// A job search withholds (no resolved category, no posting body, or a source that
-		// stopped showing it; search.Withheld) never enters the index; cmd/reindex's
-		// splitJobs applies the same predicate. IndexBatch hides one already indexed.
-		if search.Withheld(job, now, unseenWindows) {
-			withheld = append(withheld, job.ID)
-			continue
-		}
 		doc, err := search.FromJob(job, sourceTypeOf(job.Source))
 		if err != nil {
 			return nil, nil, fmt.Errorf("build document (job %d): %w", job.ID, err)

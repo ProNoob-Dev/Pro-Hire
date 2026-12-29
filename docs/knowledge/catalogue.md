@@ -3,14 +3,15 @@ type: Reference
 title: Catalogue and search flow
 description: Locate ingestion, enrichment and search ownership without guessing runtime state.
 generated:
-  by: codex/gpt-6
-  at: 2026-12-29T00:05:58Z
+  by: claude-code/opus-5.6
+  at: 2026-12-29T03:11:38Z
 sources:
   - resource: ../../cmd/build-suggestions/main.go
   - resource: ../../cmd/reindex-companies/main.go
   - resource: ../../internal/search/search/client_rebuild.go
   - resource: ../../internal/search/search/job_writers.go
   - resource: ../../cmd/search-drain/rollback.go
+  - resource: ../../cmd/backfill-derive/search.go
   - resource: ../../cmd/rollup-views/main.go
   - resource: ../../cmd/reindex/time_crossings.go
   - resource: ../../cmd/server/search_backend.go
@@ -19,8 +20,12 @@ sources:
   - resource: ../../internal/api/handler/search_searchdb.go
   - resource: ../../web/src/lib/facetModel.ts
   - resource: ../../cmd/search-drain/recovery.go
+  - resource: ../../cmd/search-drain/rebuilt.go
+  - resource: ../../cmd/search-drain/rebuilt_native_integration_test.go
   - resource: ../../cmd/search-drain/recovery_integration_test.go
+  - resource: ../../internal/search/search/jobs_position.go
   - resource: ../../cmd/reindex/main.go
+  - resource: ../../cmd/reindex/handover.go
   - resource: ../../migrations/0359_searchdb_recovery.sql
   - resource: ../agents/workers/searchdb.md
   - resource: ../agents/workers/search.md
@@ -92,10 +97,18 @@ to both staging indexes in this mode. [Promotion](../../internal/search/search/c
 waits for both engines before swapping each independently. Rerun the worker
 after a partial publication before moving reads.
 
+A bounded [facet backfill](../../cmd/backfill-derive/search.go) reaches the index
+through the same queue: `BACKFILL_DERIVE_SEARCH=1` corrects a posting and queues it
+for the drain in one transaction.
+
 The [drain](../../cmd/search-drain/recovery.go) records acknowledged job IDs
 in PostgreSQL in the same transaction that completes their queue entries.
-A restored search node can replay newer revisions and check both catalogues
-for missed changes. See the [rollout guide](../agents/workers/searchdb.md)
+A restarted or restored search node gets the newer revisions written straight
+to its index before reads open. Later runs compare both catalogues for missed
+changes. A [full rebuild](../../cmd/reindex/handover.go) loads a second jobs
+index and saves the position it started from. The
+[drain](../../cmd/search-drain/rebuilt.go) replays the newer IDs into it and
+publishes it. See the [rollout guide](../agents/workers/searchdb.md)
 for prerequisites, readiness checks and rollback.
 
 Unfiltered anonymous job search can reuse its first page during Meilisearch

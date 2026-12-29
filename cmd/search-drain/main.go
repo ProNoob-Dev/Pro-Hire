@@ -9,6 +9,9 @@
 // Routing every write through one outbox collapses however many boards changed in a
 // window into one Meilisearch task; a task per board forced a full index re-merge each.
 //
+// With FREEHIRE_SEARCHDB=1 a run first publishes the jobs index that cmd/reindex rebuilt
+// beside the live one, once it has replayed into it what was acknowledged since (rebuilt.go).
+//
 // With -cleanup it runs the daily housekeeping instead (cleanup.go): it deletes the queued
 // entries no drain can ever take, and touches no index.
 package main
@@ -36,7 +39,13 @@ func main() {
 
 func run() int {
 	housekeeping := flag.Bool("cleanup", false, "delete queued entries no drain can take, then exit")
+	loadedAt := flag.Int64("loaded-at", -1, "SearchDB only: the searchdb_origin high_water read before a dump was taken and imported, "+
+		"for an index with no saved position (0 replays the whole log)")
 	flag.Parse()
+	if *loadedAt < -1 || (*loadedAt >= 0 && !search.SearchDBEnabled()) {
+		log.Print("config: -loaded-at takes a position of 0 or more and needs FREEHIRE_SEARCHDB=1")
+		return 1
+	}
 
 	ctx, cfg, pool, closePool, err := worker.Bootstrap(context.Background())
 	if err != nil {
@@ -58,8 +67,47 @@ func run() int {
 	}
 
 	dcfg := config.LoadSearchDrain()
-	client, rollback, err := drainClients(ctx, cfg.MeiliURL, cfg.MeiliKey)
-	if err != nil {
+	var rollback *rollbackWrites
+	var recovery *drainRecovery
+	opt := searchdrain.RunOptions{
+		BatchSize:    dcfg.BatchSize,
+		LeaseSeconds: dcfg.LeaseSeconds,
+		MaxAttempts:  dcfg.MaxAttempts,
+		CallTimeout:  dcfg.CallTimeout,
+		MaxPerRun:    dcfg.MaxPerRun,
+		Stop: func() bool {
+			return (rollback != nil && rollback.failed) || (recovery != nil && recovery.restarted) ||
+				worker.Paused(ctx, cfg.RedisURL, worker.SearchDrainJob)
+		},
+	}
+
+	// Before the mirror is even looked at: it confirmed everything replayed here, and while it
+	// is down reads must still open. Only its settings are checked first, before the key is sent.
+	if search.SearchDBEnabled() {
+		if opt.Stop() {
+			return 0
+		}
+		if err := search.CheckRollbackConfig(cfg.MeiliURL, cfg.MeiliKey); err != nil {
+			log.Printf("config: %v", err)
+			return 1
+		}
+		recovery, err = beginRecovery(ctx, pool, cfg.MeiliURL, cfg.MeiliKey, search.NewClient(cfg.MeiliURL, cfg.MeiliKey), *loadedAt, opt)
+		if errors.Is(err, errDrainPaused) {
+			return 0
+		}
+		if err != nil {
+			log.Printf("search-drain: recovery: %v", err)
+			return 1
+		}
+		defer recovery.close()
+	}
+
+	var client *search.Client
+	if client, rollback, err = drainClients(ctx, cfg.MeiliURL, cfg.MeiliKey); err != nil {
+		log.Printf("search-drain: %v", err)
+		return 1
+	}
+	if err := rollback.checkFacetQueue(ctx, newDBFacetdRetryStore(pool)); err != nil {
 		log.Printf("search-drain: %v", err)
 		return 1
 	}
@@ -72,20 +120,10 @@ func run() int {
 	}
 	store := newDBStore(pool)
 	removalStore := newDeletionStore(pool)
+	store.recovery, removalStore.recovery = recovery, recovery
 	runner := searchdrain.Runner{
 		Store:   store,
 		Indexer: searchIndexer{client: client, q: q, mirror: facetd.mirror(), rollback: rollback},
-	}
-
-	opt := searchdrain.RunOptions{
-		BatchSize:    dcfg.BatchSize,
-		LeaseSeconds: dcfg.LeaseSeconds,
-		MaxAttempts:  dcfg.MaxAttempts,
-		CallTimeout:  dcfg.CallTimeout,
-		MaxPerRun:    dcfg.MaxPerRun,
-		Stop: func() bool {
-			return (rollback != nil && rollback.failed) || worker.Paused(ctx, cfg.RedisURL, worker.SearchDrainJob)
-		},
 	}
 
 	// Alternate one wave of each queue so an indexing backlog cannot hold up
@@ -95,26 +133,6 @@ func run() int {
 		Store:   removalStore,
 		Deleter: facetDeleter{client: client, q: db.New(pool), mirror: facetd.mirror(), rollback: rollback},
 	}
-	if search.SearchDBEnabled() {
-		if opt.Stop() {
-			return 0
-		}
-		recovery, err := beginRecovery(ctx, pool, cfg.MeiliURL, cfg.MeiliKey, opt.Stop)
-		if errors.Is(err, errDrainPaused) {
-			return 0
-		}
-		if err != nil {
-			log.Printf("search-drain: recovery: %v", err)
-			return 1
-		}
-		defer recovery.close()
-		if err := rollback.checkFacetQueue(ctx, newDBFacetdRetryStore(pool)); err != nil {
-			log.Printf("search-drain: %v", err)
-			return 1
-		}
-		recovery.rollback = rollback
-		store.recovery, removalStore.recovery = recovery, recovery
-	}
 	stats, del, err := searchdrain.Drain(ctx, runner, deletions, opt)
 	if err != nil {
 		log.Printf("search-drain: %v", err)
@@ -122,8 +140,8 @@ func run() int {
 	}
 
 	var checkpointErr error
-	if store.recovery != nil {
-		checkpointErr = store.recovery.finish(ctx)
+	if recovery != nil {
+		checkpointErr = recovery.finish(ctx)
 	}
 
 	if facetd.mirror() != nil {
@@ -142,6 +160,9 @@ func run() int {
 
 	log.Printf("search-drain done: indexed=%d deleted=%d failed=%d dead_lettered=%d",
 		stats.Indexed, del.Deleted, stats.Failed+del.Failed, stats.DeadLettered+del.DeadLettered)
+	if recovery != nil && recovery.rebuildErr != nil {
+		return 1
+	}
 	return worker.ExitCode(stats.Failed+del.Failed, stats.DeadLettered+del.DeadLettered)
 }
 

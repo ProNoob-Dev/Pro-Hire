@@ -95,6 +95,10 @@ func (r *Rebuild) Push(ctx context.Context, docs []JobDocument) error {
 		if err != nil {
 			return fmt.Errorf("search: rebuild push: %w", err)
 		}
+		// SearchDB answers when it is done with a batch. Meilisearch has only queued it.
+		if task.Status == meilisearch.TaskStatusFailed {
+			return fmt.Errorf("search: rebuild push: task %d failed", task.TaskUID)
+		}
 		r.tasks = append(r.tasks, task.TaskUID)
 	}
 	return nil
@@ -106,11 +110,11 @@ func (r *Rebuild) Promote(ctx context.Context) error {
 	// Neither live index changes until both staging indexes have accepted
 	// every batch. The swaps are independent, so a failed second swap still
 	// requires a new run before readers can switch.
-	if err := r.wait(ctx); err != nil {
+	if err := r.Wait(ctx); err != nil {
 		return err
 	}
 	if r.mirror != nil {
-		if err := r.mirror.wait(ctx); err != nil {
+		if err := r.mirror.Wait(ctx); err != nil {
 			return fmt.Errorf("rollback %s staging: %w", r.liveUID, err)
 		}
 	}
@@ -125,7 +129,8 @@ func (r *Rebuild) Promote(ctx context.Context) error {
 	return r.Cleanup(ctx)
 }
 
-func (r *Rebuild) wait(ctx context.Context) error {
+// Wait blocks until the engine has accepted every pushed batch. It swaps nothing.
+func (r *Rebuild) Wait(ctx context.Context) error {
 	for _, uid := range r.tasks {
 		if err := r.c.awaitIndexTask(ctx, r.rebuild, uid, r.rebuildUID); err != nil {
 			return err
@@ -176,10 +181,7 @@ func (c *Client) swapIndexes(ctx context.Context, a, b string) error {
 	client := rawClient
 	if SearchDBEnabled() {
 		// SearchDB builds the replacement generation before acknowledging a swap.
-		client = &http.Client{Timeout: 30 * time.Minute}
-		if c.confirmWrites {
-			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		}
+		client = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

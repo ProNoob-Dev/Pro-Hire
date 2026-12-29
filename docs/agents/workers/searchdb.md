@@ -82,8 +82,7 @@ job and the shared queue no longer flags it for removal.
 Apply [migration 0359](../../../migrations/0359_searchdb_recovery.sql).
 Stop the `search-drain` and `rollup-views` timers and wait for both services to exit
 **before** scanning jobs for the initial SearchDB build. Leave both timers
-stopped through the writer switch. The per-worker Redis pause is insufficient
-because `reindex` clears it on completion. Meilisearch acknowledgements remove
+stopped through the writer switch. Meilisearch acknowledgements remove
 queue entries without recording them in `searchdb_acked`. The view worker
 pushes changed counts directly, outside the queue. Retain its input logs
 so it can process them after the switch.
@@ -96,29 +95,90 @@ its own `MEILI_URL` and `MEILI_MASTER_KEY` pointing to SearchDB. Writes,
 rebuilds, task checks and document fetches use that HTTP listener. Use
 the dedicated SearchDB settings above for the API.
 
-Restart the timers only once both services point to SearchDB. Verify that
-`rollup-views` processes the retained logs and updates view counts. Run one active
+Restart the timers only once both services point to SearchDB: `search-drain`
+first, and `rollup-views` once the drain has [published the loaded index](#first-load).
+Counts pushed earlier reach only the index it replaces. Verify that `rollup-views`
+processes the retained logs and updates view counts. Run one active
 `search-drain` against the original PostgreSQL database. It needs
 a direct or session-pooled connection for its advisory lock. Two engines
 draining the same queues can each miss changes. A full SearchDB rebuild
 leaves the queues for the drain to acknowledge.
 
-Start the service with `--guard-drain` before restoring a stopped catalogue.
-The drain requeues changes acknowledged since that copy. A guarded run scans
-both catalogues from the start in 256-row pages before applying repairs. Budget
-time for the entire scan on each guarded run. Normal runs check one page per
-side. Require both walks to finish, the queues to clear, the drain to succeed
-and `/health` to return 200 before routing reads. Preserve both recovery tables in PostgreSQL backups.
-A different source identity, lost history or an untrusted snapshot requires
-a fresh rebuild. Companies and suggestions have independent rebuilds.
-Before serving a restored snapshot, reconcile indexed view counts with
-PostgreSQL. The audit omits them and replaying new view deltas alone misses
-earlier changes. Rebuild jobs from current rows if necessary, then repeat
-the readiness checks above.
+### First load
 
-A failed removal keeps the guard active. Inspect its `last_error` and fix the
-cause. Bind `$1` to the verified job ID and run the following statement.
-Require exactly one updated row, rerun the drain and verify visibility.
+A drain refuses an index with no saved position and claims nothing. Stop the
+old writer, run `reindex` with `FREEHIRE_SEARCHDB=1`, then start `search-drain`.
+`reindex` loads `jobs_rebuild`, records on it where `searchdb_origin` stood
+before the scan and exits without swapping. The drain run replays what was
+acknowledged since and publishes the index as `jobs`. If the position cannot
+be saved, `reindex` exits 1 and drops `jobs_rebuild`.
+
+For an imported dump, read `SELECT high_water FROM searchdb_origin` **before**
+taking the dump and run the drain once with `-loaded-at=<that value>`. The
+value 0 replays the whole log. The flag is refused once a position is saved.
+
+### Rebuilding the live index
+
+Run `reindex` with `FREEHIRE_SEARCHDB=1` again when index settings or the
+document shape change, or when the live position no longer agrees with
+`searchdb_origin`. Reads keep running, and so does the drain unless the
+positions disagree: then it exits 1 until the rebuilt index is published.
+SearchDB needs memory and disk for a second copy of the jobs index. Run
+`reindex` itself, not a unit that stops the drain for the length of a rebuild.
+
+The next drain run replays into `jobs_rebuild` what was acknowledged since the
+scan began and the queued jobs that a run has already taken, then publishes it.
+The queues wait while it does both. Publishing a large index takes minutes, so a
+proxy between the drain and the service must not time out sooner. A successful
+run logs `SearchDB rebuild published` with the position and the replayed and
+rejected IDs. A failed one logs `SearchDB rebuild not published` with the
+reason, works on the live index as usual and exits 1. The next run resumes the
+log from the last saved batch and takes the queued jobs again.
+
+A service restart before publication deletes `jobs_rebuild`: run `reindex`
+again. To give up a rebuild, send `DELETE /indexes/jobs_rebuild`. View counts
+and stale marks pushed while it loads reach only the old index. The next
+`REINDEX_DEDUP_ONLY=1` run marks stale jobs again. Reconcile view counts with
+PostgreSQL after publication.
+
+### Restarts and restored copies
+
+Start the service with `--guard-drain`. Its position says that everything
+acknowledged through it is in the index. A guarded drain reads the newer IDs
+from `searchdb_acked`, writes their current rows to SearchDB and saves the
+position after each batch, so a stopped run resumes there. Reads open when the
+position reaches the log's end, at once if nothing is newer. Queued changes,
+dead letters and an unavailable rollback mirror do not keep them closed.
+
+An unavailable engine, a call past its timeout or a failed removal stops the
+run with reads closed. A document rejected on its own moves to `search_outbox`
+and does not block reads. Check that queue for dead letters. If the engine
+restarts during a run, that run stops claiming and exits 1, and reads stay
+closed until the next one catches the engine up.
+
+Each run then compares both catalogues for up to 10 seconds, continuing from
+the saved cursors. A failed comparison exits 1 and leaves reads open.
+
+Require the drain to succeed and `/health` to return 200 before routing reads.
+Preserve both recovery tables in PostgreSQL backups. A different source
+identity, lost history or an untrusted snapshot requires a fresh rebuild.
+After restoring PostgreSQL from a backup, give the log a new identity before
+the drain runs, then rebuild. The engine still holds changes made after the
+backup, and new acknowledgements would take their numbers unnoticed.
+
+```sql
+UPDATE searchdb_origin SET source=replace(gen_random_uuid()::text,'-','');
+```
+
+Companies and suggestions have independent rebuilds. Before serving a restored
+snapshot, reconcile indexed view counts with PostgreSQL. The audit omits them
+and replaying new view deltas alone misses earlier changes. Rebuild jobs from
+current rows if necessary, then repeat the readiness checks above.
+
+A dead-lettered removal leaves its job searchable. Inspect its `last_error`
+and fix the cause. Bind `$1` to the verified job ID and run the following
+statement. Require exactly one updated row, rerun the drain and verify
+visibility.
 
 ```sql
 UPDATE search_delete_outbox
@@ -142,7 +202,8 @@ WHERE job_id=$1 AND failed_at IS NOT NULL AND claimed_at IS NULL;
 
 ### Testing recovery
 
-To test recovery, set `FREEHIRE_NATIVE_BIN` to the absolute path of the
-`freehire-search` executable and `FREEHIRE_REGISTRY` to this checkout's
-`internal/dict/skillvec/registry.go`. With the usual disposable test PostgreSQL,
-run `sh scripts/heavy.sh go test -count=1 -tags=integration -run '^TestSearchDBRecovery$' ./cmd/search-drain`.
+To test recovery and rebuilds, set `FREEHIRE_NATIVE_BIN` to the absolute path of
+the `freehire-search` executable. With the usual disposable test PostgreSQL,
+run `sh scripts/heavy.sh go test -count=1 -tags=integration -run SearchDB ./cmd/search-drain`.
+With the same variable, `-run Parity ./internal/search/facetidx` compares
+SearchDB's filters and facet counts with facetd's on random queries.

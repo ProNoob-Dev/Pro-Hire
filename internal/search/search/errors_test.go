@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/meilisearch/meilisearch-go"
@@ -80,6 +82,7 @@ func TestIsUnavailable(t *testing.T) {
 		{"502", &meilisearch.Error{StatusCode: http.StatusBadGateway}, true},
 		{"wrapped 503", fmt.Errorf("search: index documents: %w", &meilisearch.Error{StatusCode: http.StatusServiceUnavailable}), true},
 		{"504", &meilisearch.Error{StatusCode: http.StatusGatewayTimeout}, true},
+		{"408 for a body cut short", &meilisearch.Error{StatusCode: http.StatusRequestTimeout}, true},
 		{"400 is a rejection", &meilisearch.Error{StatusCode: http.StatusBadRequest}, false},
 		{"413 is a rejection", &meilisearch.Error{StatusCode: http.StatusRequestEntityTooLarge}, false},
 		{"500 is not unavailability", &meilisearch.Error{StatusCode: http.StatusInternalServerError}, false},
@@ -92,5 +95,18 @@ func TestIsUnavailable(t *testing.T) {
 				t.Errorf("IsUnavailable = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// The SDK returns the read error of a reply that broke off as it is, without the status.
+func TestIsUnavailableForAReplyCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"taskUid":`)
+	}))
+	defer srv.Close()
+	if err := NewClient(srv.URL, "key").DeleteJobs(t.Context(), []int64{1}); !IsUnavailable(err) {
+		t.Errorf("a reply cut short: %v", err)
 	}
 }
