@@ -1,5 +1,17 @@
 # Knowledge update history
 
+## 2026-12-28
+
+- Added the opt-in [jobs mirror](catalogue.md) and its limits. The drain
+  tests exercise partial failure, deletion receipts and direct updates.
+
+- Documented the reversible [API read switch](catalogue.md) with evidence
+  from the backend round-trip and facet cache isolation tests.
+
+- Documented optional SearchDB reads and PostgreSQL replay in the
+  [catalogue flow](catalogue.md) and [architecture](architecture.md). The
+  native client, recovery test and migration 0359 describe the supported path.
+
 ## 2026-12-25
 
 - Matches opens at the newest indexed job instead of below the oldest queued one. Evidence is

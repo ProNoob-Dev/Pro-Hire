@@ -3,9 +3,24 @@ type: Reference
 title: Catalogue and search flow
 description: Locate ingestion, enrichment and search ownership without guessing runtime state.
 generated:
-  by: claude-code/claude-opus-5-6
-  at: 2026-12-26T22:29:59Z
+  by: codex/gpt-6
+  at: 2026-12-28T23:11:15Z
 sources:
+  - resource: ../../internal/search/search/job_writers.go
+  - resource: ../../cmd/search-drain/rollback.go
+  - resource: ../../cmd/rollup-views/main.go
+  - resource: ../../cmd/reindex/time_crossings.go
+  - resource: ../../cmd/server/search_backend.go
+  - resource: ../../internal/api/handler/facets.go
+  - resource: ../../internal/search/search/native.go
+  - resource: ../../internal/api/handler/search_searchdb.go
+  - resource: ../../web/src/lib/facetModel.ts
+  - resource: ../../cmd/search-drain/recovery.go
+  - resource: ../../cmd/search-drain/recovery_integration_test.go
+  - resource: ../../cmd/reindex/main.go
+  - resource: ../../migrations/0359_searchdb_recovery.sql
+  - resource: ../agents/workers/searchdb.md
+  - resource: ../agents/workers/search.md
   - resource: ../../internal/api/handler/search_first_page.go
   - resource: ../../internal/search/feed/indexed.go
   - resource: ../../internal/search/search/closure.go
@@ -54,7 +69,27 @@ Postings are normalized and upserted with `(source, external_id)` as the dedup k
 
 Background enrichment uses `enrichment_outbox`; embedding uses `semantic_outbox`.
 Search indexing has its own drain and rebuild paths. PostgreSQL stores the
-catalogue, while Meilisearch serves search documents.
+catalogue. Meilisearch serves search documents by default.
+
+The [API](../../cmd/server/search_backend.go) selects its own SearchDB endpoint
+and key at startup with `FREEHIRE_SEARCHDB=1`. It bypasses facetd and isolates
+cached counts. Restarting with the flag off restores Meilisearch and its facet
+routing. Workers keep their own settings and only one drain consumes the queue.
+The [native client](../../internal/search/search/native.go) sends search reads
+over TCP when `FREEHIRE_NATIVE_ADDR` is set. The web client preserves
+`q_prefix` when changing facets and clears it when replacing the query.
+
+An optional [rollback mirror](../../cmd/search-drain/rollback.go) requires
+receipts from both jobs indexes before acknowledging a wave. The same
+[worker settings](../../internal/search/search/job_writers.go) send direct
+view updates and fresh-class expiry to both engines. Companies and suggestions
+still require separate builds.
+
+The [drain](../../cmd/search-drain/recovery.go) records acknowledged job IDs
+in PostgreSQL in the same transaction that completes their queue entries.
+A restored search node can replay newer revisions and check both catalogues
+for missed changes. See the [rollout guide](../agents/workers/searchdb.md)
+for prerequisites, readiness checks and rollback.
 
 Unfiltered anonymous job search can reuse its first page during Meilisearch
 overload. PostgreSQL rechecks cached job visibility before the response.
