@@ -51,12 +51,13 @@ type Claimed struct {
 // UnmappedField is one required question on the job's form that no known answer covers —
 // the reason a sidecar attempt parked rather than submitting.
 type UnmappedField struct {
+	AnswerLimits
 	ID       string `json:"id"`
 	Label    string `json:"label"`
 	Required bool   `json:"required"`
 	Reason   string `json:"reason"`
-	// Options are the form's own choices, listed for a question only the candidate's pick for
-	// this posting can answer (internal/api/atsapply's postingAnswer).
+	// Options are the form's own choices, listed for every question that takes one of them
+	// (internal/api/atsapply's optionsToPick).
 	Options []string `json:"options,omitempty"`
 }
 
