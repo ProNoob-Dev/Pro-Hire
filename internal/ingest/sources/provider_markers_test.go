@@ -115,7 +115,7 @@ avature hydrating
 aviasales boardless
 avito boardless
 awwwards boardless aggregator hydrating
-bairesdev boardless
+bairesdev boardless hydrating
 bamboohr fullBoardListing emptyBoardListing
 bayt aggregator fullBoardListing hydrating
 beehire fullBoardListing emptyBoardListing
@@ -139,7 +139,7 @@ careerspage
 catchtalents boardValidator fullBoardListing hydrating
 catho boardless aggregator hydrating
 catsone
-cbop boardless aggregator
+cbop boardless aggregator fullCatalog
 cerulean aggregator probeClosing livenessProbed
 charityjob boardless aggregator hydrating
 civilservicejobs boardless aggregator fullCatalog hydrating
@@ -167,7 +167,7 @@ dassault boardless fullBoardListing
 dataart boardless
 dayforce
 deel
-devglobaljobs boardless aggregator hydrating coverageGated sweepGrace=720h0m0s
+devglobaljobs boardless aggregator sliceBoardListing hydrating coverageGated sweepGrace=720h0m0s
 devitjobscom boardless aggregator hydrating coverageGated
 devitjobsnl boardless aggregator hydrating coverageGated
 devitjobsuk boardless aggregator hydrating coverageGated
@@ -182,7 +182,7 @@ dribbble boardless aggregator hydrating
 dsml boardless aggregator hydrating
 dualoo boardless aggregator hydrating
 dvinci fullBoardListing
-dynamitejobs boardless aggregator hydrating
+dynamitejobs boardless aggregator sliceBoardListing hydrating sweepGrace=720h0m0s
 earcu hydrating
 easycruit fullBoardListing hydrating
 echojobs boardless aggregator livenessProbed hydrating sweepGrace=336h0m0s
@@ -303,11 +303,11 @@ jobappnetwork
 jobbankca boardless aggregator hydrating sweepGrace=840h0m0s
 jobbankdk boardless aggregator hydrating coverageGated
 jobboardly aggregator fullBoardListing
-jobdanmark boardless aggregator
+jobdanmark boardless aggregator fullCatalog
 jobgether boardless aggregator fullCatalog hydrating
 jobicy boardless aggregator livenessProbed
 jobindex boardless aggregator
-jobkorea boardless aggregator hydrating sweepGrace=72h0m0s
+jobkorea boardless aggregator sliceBoardListing hydrating sweepGrace=72h0m0s
 jobleads aggregator hydrating sweepGrace=336h0m0s
 jobmesh boardless aggregator hydrating sweepGrace=336h0m0s
 jobnet boardless aggregator fullCatalog
@@ -365,7 +365,7 @@ mojposao aggregator fullBoardListing hydrating coverageGated
 mokahr fullBoardListing hydrating
 mts boardless
 mtslink boardless
-mycareersfuture boardless aggregator
+mycareersfuture boardless aggregator fullCatalog streaming
 mynavi aggregator hydrating coverageGated
 naukri aggregator sliceBoardListing hydrating coverageGated sweepGrace=336h0m0s
 naukrigulf boardless aggregator fullCatalog hydrating sweepGrace=72h0m0s
@@ -495,7 +495,7 @@ trakstar
 trinethire hydrating
 trudvsem fullBoardListing
 turijobs boardless aggregator hydrating coverageGated
-tyomarkkinatori boardless aggregator hydrating
+tyomarkkinatori boardless aggregator fullCatalog hydrating
 uber boardless
 ukg fullBoardListing hydrating
 ukgready hydrating
